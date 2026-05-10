@@ -243,19 +243,32 @@ def main() -> None:
     
     st.sidebar.divider()
     st.sidebar.subheader("⚙️ Model Training Controls")
-    train_rows = st.sidebar.slider("Training Rows (Model A)", min_value=1000, max_value=20000, value=5000, step=1000)
-    vocab_size = st.sidebar.slider("Vocab Size (Both Models)", min_value=1000, max_value=10000, value=5000, step=1000)
+    train_rows = st.sidebar.slider("Training Rows (Models A & B)", min_value=1000, max_value=1000000, value=100000, step=5000)
+    vocab_size = st.sidebar.slider("Vocab Size (Both Models)", min_value=1000, max_value=100000, value=10000, step=1000)
     
     if st.sidebar.button("🚀 Retrain Models Locally"):
-        with st.spinner("Training models in background... This may take a moment."):
-            import subprocess
-            try:
-                # Kick off training commands
-                subprocess.run(["python3", "-m", "src.model_a_train", "--rows", str(train_rows), "--val-rows", "500", "--ohe-vocab-size", str(vocab_size)], check=True)
-                subprocess.run(["python3", "-m", "src.model_b_train", "--distractor-rows", str(train_rows), "--hint-rows", str(train_rows), "--max-vocab", str(vocab_size)], check=True)
-                st.sidebar.success("✅ Models retrained successfully! Re-run inference to see changes.")
-            except Exception as e:
-                st.sidebar.error(f"❌ Training failed: {e}")
+        progress_text = "Initializing training sequence..."
+        progress_bar = st.sidebar.progress(0, text=progress_text)
+        import subprocess
+        try:
+            # Train Model A
+            progress_bar.progress(10, text="Training Model A (Classifiers & Verifier)...")
+            subprocess.run(["python3", "-m", "src.model_a_train", "--rows", str(train_rows), "--val-rows", "2000", "--ohe-vocab-size", str(vocab_size)], check=True)
+            
+            # Train Model B
+            progress_bar.progress(50, text="Training Model B (Distractor & Hint Engines)...")
+            subprocess.run(["python3", "-m", "src.model_b_train", "--distractor-rows", str(train_rows), "--hint-rows", str(train_rows), "--max-vocab", str(vocab_size)], check=True)
+            
+            # Evaluate
+            progress_bar.progress(85, text="Running Validation and Metrics Evaluation...")
+            subprocess.run(["python3", "-m", "src.evaluate", "--samples", "200", "--split", "test", "--model", "all"], check=True)
+            
+            progress_bar.progress(100, text="Training Complete!")
+            st.sidebar.success("✅ Models retrained successfully! Re-run inference to see changes.")
+            st.rerun() # Refresh to load new metrics
+        except Exception as e:
+            st.sidebar.error(f"❌ Training failed: {e}")
+            progress_bar.empty()
 
     tabs = st.tabs(["📝 Article Input", "🎯 Quiz View", "💡 Hints", "📊 Analytics"])
     with tabs[0]:
