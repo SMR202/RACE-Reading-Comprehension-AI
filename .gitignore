@@ -12,3 +12,6 @@ session_log_*.csv
 
 # Keep source CSVs and trained sklearn artifacts for local submission unless
 # the instructor asks for a lightweight GitHub-only repo.
+models/
+data/raw/
+*.pdf
