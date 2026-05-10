@@ -91,16 +91,23 @@ def render_model_metrics() -> None:
     exact = model_a_training.get("exact_match", {})
 
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Model A Q/A ROUGE-L", f"{a_gen.get('top1_mean_rouge_l', 0):.3f}")
-    c2.metric("Model A Q/A METEOR", f"{a_gen.get('top1_mean_meteor', 0):.3f}")
-    c3.metric("Model B Dist. ROUGE-L", f"{b_gen.get('rouge_l', 0):.3f}")
-    c4.metric("Model B Dist. METEOR", f"{b_gen.get('meteor', 0):.3f}")
-
+    c1.metric("Model A Q/A BLEU", f"{a_gen.get('top1_mean_bleu', 0):.3f}")
+    c2.metric("Model A Q/A ROUGE-L", f"{a_gen.get('top1_mean_rouge_l', 0):.3f}")
+    c3.metric("Model A Q/A METEOR", f"{a_gen.get('top1_mean_meteor', 0):.3f}")
+    c4.metric("Model B Dist. BLEU", f"{b_gen.get('bleu', 0):.3f}")
+    
     c5, c6, c7, c8 = st.columns(4)
-    c5.metric("Model A Verify EM", f"{a_verify.get('exact_match', exact.get('soft_voting_ensemble', 0)):.1%}")
-    c6.metric("Model A Verify F1", f"{a_verify.get('binary_macro_f1', 0):.3f}")
-    c7.metric("Hint ROUGE-L", f"{h_gen.get('near_explicit_rouge_l', 0):.3f}")
-    c8.metric("No Answer Leak", f"{b_gen.get('no_answer_leak', b_secondary.get('accuracy_no_answer_leak', 0)):.1%}")
+    c5.metric("Model B Dist. ROUGE-L", f"{b_gen.get('rouge_l', 0):.3f}")
+    c6.metric("Model B Dist. METEOR", f"{b_gen.get('meteor', 0):.3f}")
+    c7.metric("Model B Hint BLEU", f"{h_gen.get('near_explicit_bleu', 0):.3f}")
+    c8.metric("Model B Hint ROUGE-L", f"{h_gen.get('near_explicit_rouge_l', 0):.3f}")
+
+    st.write("### Internal Classifier Metrics")
+    c9, c10, c11, c12 = st.columns(4)
+    c9.metric("Model A Verify EM", f"{a_verify.get('exact_match', exact.get('soft_voting_ensemble', 0)):.1%}")
+    c10.metric("Model A Verify F1", f"{a_verify.get('binary_macro_f1', 0):.3f}")
+    c11.metric("Model B No Answer Leak", f"{b_gen.get('no_answer_leak', b_secondary.get('accuracy_no_answer_leak', 0)):.1%}")
+    c12.metric("Model B Diversity", f"{b_secondary.get('pairwise_diversity', 0):.3f}")
 
     if b_secondary:
         st.caption(

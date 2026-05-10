@@ -237,12 +237,27 @@ def main() -> None:
     init_state()
 
     st.sidebar.title("RACE AI System")
-    st.sidebar.caption("Model A answer verification/question generation plus Model B distractors and hints.")
+    st.sidebar.caption("Intelligent Reading Comprehension Pipeline.")
     st.sidebar.divider()
     st.sidebar.write("Use the tabs to load text, take the quiz, reveal hints, and inspect session analytics.")
-    st.sidebar.caption(f"Project root: {os.path.basename(ROOT)}")
+    
+    st.sidebar.divider()
+    st.sidebar.subheader("⚙️ Model Training Controls")
+    train_rows = st.sidebar.slider("Training Rows (Model A)", min_value=1000, max_value=20000, value=5000, step=1000)
+    vocab_size = st.sidebar.slider("Vocab Size (Both Models)", min_value=1000, max_value=10000, value=5000, step=1000)
+    
+    if st.sidebar.button("🚀 Retrain Models Locally"):
+        with st.spinner("Training models in background... This may take a moment."):
+            import subprocess
+            try:
+                # Kick off training commands
+                subprocess.run(["python3", "-m", "src.model_a_train", "--rows", str(train_rows), "--val-rows", "500", "--ohe-vocab-size", str(vocab_size)], check=True)
+                subprocess.run(["python3", "-m", "src.model_b_train", "--distractor-rows", str(train_rows), "--hint-rows", str(train_rows), "--max-vocab", str(vocab_size)], check=True)
+                st.sidebar.success("✅ Models retrained successfully! Re-run inference to see changes.")
+            except Exception as e:
+                st.sidebar.error(f"❌ Training failed: {e}")
 
-    tabs = st.tabs(["Article Input", "Quiz View", "Hints", "Analytics"])
+    tabs = st.tabs(["📝 Article Input", "🎯 Quiz View", "💡 Hints", "📊 Analytics"])
     with tabs[0]:
         render_article_input()
     with tabs[1]:

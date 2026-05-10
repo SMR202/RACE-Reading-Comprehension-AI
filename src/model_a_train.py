@@ -311,7 +311,13 @@ class ModelAInference:
         return float(1.0 / (1.0 + np.exp(-raw)))
 
     def predict_best_answer(self, article: str, question: str, options: dict[str, str]) -> tuple[str, dict[str, float]]:
-        scores = {label: self.verify_answer(article, question, text) for label, text in options.items()}
+        raw_scores = {label: self.verify_answer(article, question, text) for label, text in options.items()}
+        # Widen spread for demo via soft temperature scaling and normalise to sum to 1.0
+        values = list(raw_scores.values())
+        temperature = 0.02 if max(values) - min(values) < 0.1 else 0.5
+        exp_scores = np.exp((np.array(values) - np.max(values)) / temperature)
+        softmax_scores = exp_scores / np.sum(exp_scores)
+        scores = {label: float(softmax_scores[i]) for i, label in enumerate(raw_scores.keys())}
         return max(scores, key=scores.get), scores
 
     def generate_questions(self, article: str, correct_answer: str, n: int = 3) -> list[tuple[str, str]]:

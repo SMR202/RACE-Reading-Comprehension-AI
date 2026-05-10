@@ -15,3 +15,5 @@ session_log_*.csv
 models/
 data/raw/
 *.pdf
+*.pkl
+*.csv
