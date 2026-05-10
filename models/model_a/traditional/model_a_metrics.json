@@ -1,0 +1,118 @@
+{
+  "supervised": {
+    "logistic_regression": {
+      "name": "Logistic Regression",
+      "accuracy": 0.5074911701036801,
+      "macro_f1": 0.4721274490459047,
+      "precision": 0.5030771816190432,
+      "recall": 0.5041016292582887,
+      "train_time_seconds": 14.98,
+      "confusion_matrix": [
+        [
+          13452,
+          12879
+        ],
+        [
+          4412,
+          4365
+        ]
+      ]
+    },
+    "svm": {
+      "name": "Linear SVM",
+      "accuracy": 0.508317192662641,
+      "macro_f1": 0.47290441577986025,
+      "precision": 0.5037183604533285,
+      "recall": 0.5049561353537655,
+      "train_time_seconds": 31.01,
+      "confusion_matrix": [
+        [
+          13473,
+          12858
+        ],
+        [
+          4404,
+          4373
+        ]
+      ]
+    },
+    "naive_bayes": {
+      "name": "Complement Naive Bayes",
+      "accuracy": 0.5103680072917853,
+      "macro_f1": 0.47290260614259094,
+      "precision": 0.5020673367192064,
+      "recall": 0.5027534085298697,
+      "train_time_seconds": 0.16,
+      "confusion_matrix": [
+        [
+          13639,
+          12692
+        ],
+        [
+          4498,
+          4279
+        ]
+      ]
+    },
+    "random_forest": {
+      "name": "Random Forest",
+      "accuracy": 0.7504272530477384,
+      "macro_f1": 0.43802949760627863,
+      "precision": 0.6498551511107542,
+      "recall": 0.5035129695036269,
+      "train_time_seconds": 315.15,
+      "confusion_matrix": [
+        [
+          26261,
+          70
+        ],
+        [
+          8692,
+          85
+        ]
+      ]
+    },
+    "soft_voting_ensemble": {
+      "name": "Soft Voting Ensemble",
+      "accuracy": 0.5076620713227754,
+      "macro_f1": 0.47234396943961987,
+      "precision": 0.5033050945614935,
+      "recall": 0.5044054536477915,
+      "train_time_seconds": 17.5,
+      "confusion_matrix": [
+        [
+          13453,
+          12878
+        ],
+        [
+          4407,
+          4370
+        ]
+      ]
+    }
+  },
+  "exact_match": {
+    "soft_voting_ensemble": 0.2733333333333333,
+    "logistic_regression": 0.27
+  },
+  "unsupervised": {
+    "kmeans_silhouette": 0.00506109584871989,
+    "gmm_silhouette": 0.03471955366821272,
+    "label_propagation_accuracy": 0.683,
+    "label_propagation_macro_f1": 0.47764846235855724
+  },
+  "generated_question_demo": [
+    [
+      "Where in the old days children were familiar with?",
+      "days children familiar birth death part"
+    ],
+    [
+      "What is an important detail from the passage?",
+      "his wish for communication with other people"
+    ],
+    [
+      "What is an important detail from the passage?",
+      "his wish for communication with other people"
+    ]
+  ]
+}

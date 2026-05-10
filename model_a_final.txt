@@ -1,0 +1,1182 @@
+# model a with the updated question generator
+
+# =============================================================================
+# MODEL A — Question & Answer Generator / Verifier
+# RACE Reading Comprehension Project
+# BS (CS) Spring 2026 — AI Lab Project
+#
+# COVERS (from assignment rubric):
+#   ✅ Supervised ML: Logistic Regression, SVM, Naive Bayes, Random Forest
+#   ✅ Unsupervised:  K-Means Clustering, GMM
+#   ✅ Semi-Supervised: Label Propagation
+#   ✅ Template-Based Question Generation with ML Ranking
+#   ✅ Ensemble: Soft Voting + Stacking
+#   ✅ Evaluation: Accuracy, Macro F1, Exact Match, Confusion Matrix
+#   ✅ Primary features: One-Hot Encoding  |  TF-IDF: optional (also included)
+#
+# HOW TO RUN ON GOOGLE COLAB:
+#   1. Mount Google Drive
+#   2. Upload train.csv / val.csv / test.csv to Drive
+#   3. Run cells top to bottom
+# =============================================================================
+
+# ── CELL 1: Mount Drive & Install Dependencies ────────────────────────────────
+# Paste this in a Colab cell and run it first
+
+"""
+from google.colab import drive
+drive.mount('/content/drive')
+
+!pip install -q scikit-learn pandas numpy matplotlib seaborn plotly joblib xgboost
+
+import os
+BASE = '/content/drive/MyDrive/race_rc_project/'
+os.makedirs(BASE + 'data/raw',                   exist_ok=True)
+os.makedirs(BASE + 'models/model_a/traditional', exist_ok=True)
+os.makedirs(BASE + 'models/model_a/unsupervised',exist_ok=True)
+print("Directories ready.")
+"""
+
+# =============================================================================
+# SECTION 0 — IMPORTS
+# =============================================================================
+import os, re, time, warnings
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import seaborn as sns
+from collections import Counter
+
+# Scikit-learn — features
+from sklearn.preprocessing          import LabelEncoder, OneHotEncoder
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.metrics.pairwise        import cosine_similarity
+from sklearn.decomposition           import TruncatedSVD
+from sklearn.pipeline                import Pipeline
+
+# Scikit-learn — supervised models
+from sklearn.linear_model   import LogisticRegression
+from sklearn.svm             import LinearSVC, SVC
+from sklearn.naive_bayes     import MultinomialNB, ComplementNB
+from sklearn.ensemble        import RandomForestClassifier, VotingClassifier, StackingClassifier
+
+# Scikit-learn — unsupervised / semi-supervised
+from sklearn.cluster         import KMeans
+from sklearn.mixture         import GaussianMixture
+from sklearn.semi_supervised import LabelPropagation
+from sklearn.decomposition   import PCA
+
+# Scikit-learn — evaluation
+from sklearn.metrics import (
+    accuracy_score, f1_score, precision_score, recall_score,
+    confusion_matrix, ConfusionMatrixDisplay, classification_report
+)
+from sklearn.model_selection import train_test_split, cross_val_score
+
+import joblib
+warnings.filterwarnings('ignore')
+
+from nltk.translate.bleu_score import sentence_bleu, SmoothingFunction
+from nltk.translate.meteor_score import meteor_score
+from rouge_score import rouge_scorer
+
+print("✅ All imports successful")
+
+
+# =============================================================================
+# SECTION 1 — CONFIGURATION
+# =============================================================================
+
+# Change BASE to your Google Drive path when running on Colab
+BASE     = '/content/'
+DATA_DIR  = '/content/'
+MODEL_DIR = '/content/drive/MyDrive/race_rc_project/models/model_a/traditional/'
+UNSUP_DIR = '/content/drive/MyDrive/race_rc_project/models/model_a/unsupervised/'
+
+os.makedirs(MODEL_DIR, exist_ok=True)
+os.makedirs(UNSUP_DIR, exist_ok=True)
+
+# How many rows to use during development (set to None for full dataset)
+# Use 20000 on Colab free tier; increase if using Colab Pro
+DEV_SAMPLE = 10000
+
+print(f"✅ Config ready  |  DEV_SAMPLE = {DEV_SAMPLE}")
+
+
+# =============================================================================
+# SECTION 2 — DATA LOADING
+# =============================================================================
+
+def load_race_data(data_dir, sample=None):
+    """
+    Load RACE CSVs. Each row has:
+    id, article, question, A, B, C, D, answer
+    Returns train_df, val_df, test_df
+    """
+    # Add 'on_bad_lines='skip'' to handle problematic rows
+    train_df = pd.read_csv(os.path.join(data_dir, 'train.csv'), on_bad_lines='skip')
+    val_df   = pd.read_csv(os.path.join(data_dir, 'val.csv'), on_bad_lines='skip')
+    test_df  = pd.read_csv(os.path.join(data_dir, 'test.csv'), on_bad_lines='skip')
+
+    if sample:
+        train_df = train_df.sample(min(sample, len(train_df)), random_state=42).reset_index(drop=True)
+
+    print(f"Train: {train_df.shape}  |  Val: {val_df.shape}  |  Test: {test_df.shape}")
+    print(f"Answer distribution (train):\n{train_df['answer'].value_counts()}\n")
+    return train_df, val_df, test_df
+
+
+# =============================================================================
+# SECTION 3 — TEXT CLEANING
+# =============================================================================
+
+def clean_text(text):
+    """Basic text cleaning — lowercase + remove punctuation."""
+    if not isinstance(text, str):
+        return ''
+    text = text.lower()
+    text = re.sub(r'[^\w\s]', ' ', text)
+    text = re.sub(r'\s+', ' ', text).strip()
+    return text
+
+
+def clean_dataframe(df):
+    """Apply cleaning to all text columns."""
+    df = df.copy()
+    for col in ['article', 'question', 'A', 'B', 'C', 'D']:
+        df[col] = df[col].apply(clean_text)
+    return df
+
+
+# =============================================================================
+# SECTION 4 — FEATURE ENGINEERING
+# =============================================================================
+# The assignment requires One-Hot Encoding as PRIMARY representation.
+# TF-IDF is included as optional/additional features.
+# We build ONE row per (article, question, option) pair.
+# Label = 1 if that option is the correct answer, else 0.
+
+def build_combined_text(row, option_col):
+    """
+    Combine article (weighted x2 as per TF-IDF manual advice),
+    question, and one option into a single string.
+    """
+    return (row['article'] + ' ' + row['article'] + ' ' +
+            row['question'] + ' ' + row[option_col])
+
+
+def expand_to_binary(df):
+    """
+    Expand each RACE row (1 question, 4 options) into 4 binary rows.
+    Label=1 for the correct option, Label=0 for the 3 distractors.
+
+    Returns:
+        texts  — list of combined strings
+        labels — list of 0/1
+        meta   — list of dicts for tracking (article_id, option)
+    """
+    texts, labels, meta = [], [], []
+    for idx, row in df.iterrows():
+        correct = row['answer']
+        for opt in ['A', 'B', 'C', 'D']:
+            combined = build_combined_text(row, opt)
+            texts.append(combined)
+            labels.append(1 if opt == correct else 0)
+            meta.append({'idx': idx, 'option': opt, 'correct': correct})
+    return texts, np.array(labels), meta
+
+
+# ── 4.1  TF-IDF Features (Optional per assignment, but included) ──────────────
+def build_tfidf_features(train_texts, val_texts, test_texts,
+                         max_features=10000):
+    # Filter out empty strings
+    train_texts = [t if t.strip() else 'unknown' for t in train_texts]
+    val_texts   = [t if t.strip() else 'unknown' for t in val_texts]
+    test_texts  = [t if t.strip() else 'unknown' for t in test_texts]
+
+    vectorizer = TfidfVectorizer(
+        max_features = max_features,
+        stop_words   = 'english',
+        sublinear_tf = True,
+        ngram_range  = (1, 2),
+        min_df       = 2,
+        max_df       = 0.95,
+    )
+    X_train = vectorizer.fit_transform(train_texts)
+    X_val   = vectorizer.transform(val_texts)
+    X_test  = vectorizer.transform(test_texts)
+
+    print(f"TF-IDF matrix shape — Train: {X_train.shape}  Val: {X_val.shape}")
+    joblib.dump(vectorizer, os.path.join(MODEL_DIR, 'tfidf_vectorizer.pkl'))
+    print("✅ TF-IDF vectorizer saved")
+    return X_train, X_val, X_test, vectorizer
+
+
+# ── 4.2  One-Hot Encoding Features (PRIMARY per assignment) ──────────────────
+
+def build_vocab(texts, max_vocab=5000):
+    """Build vocabulary from training texts."""
+    all_words = []
+    for text in texts:
+        all_words.extend(text.split())
+    vocab = [w for w, _ in Counter(all_words).most_common(max_vocab)]
+    word2idx = {w: i for i, w in enumerate(vocab)}
+    return vocab, word2idx
+
+
+def one_hot_encode_texts(texts, word2idx):
+    """
+    Bag-of-words One-Hot Encoding.
+    Each document = binary vector: 1 if word in vocab, 0 otherwise.
+    Uses sparse representation to save memory.
+    """
+    from scipy.sparse import lil_matrix, csr_matrix
+    n    = len(texts)
+    m    = len(word2idx)
+    X    = lil_matrix((n, m), dtype=np.float32)
+    for i, text in enumerate(texts):
+        for word in set(text.split()):           # set() = binary (0 or 1)
+            if word in word2idx:
+                X[i, word2idx[word]] = 1.0
+    return csr_matrix(X)
+
+
+def build_ohe_features(train_texts, val_texts, test_texts, max_vocab=5000):
+    """
+    Build One-Hot Encoded features.
+    Vocabulary built from training data only (no leakage).
+    """
+
+    train_texts = [t if t.strip() else 'unknown' for t in train_texts]
+    val_texts   = [t if t.strip() else 'unknown' for t in val_texts]
+    test_texts  = [t if t.strip() else 'unknown' for t in test_texts]
+
+    print("Building One-Hot Encoding vocabulary...")
+    vocab, word2idx = build_vocab(train_texts, max_vocab=max_vocab)
+    print(f"  Vocabulary size: {len(vocab)}")
+
+    print("  Encoding train...")
+    X_train = one_hot_encode_texts(train_texts, word2idx)
+    print("  Encoding val...")
+    X_val   = one_hot_encode_texts(val_texts,   word2idx)
+    print("  Encoding test...")
+    X_test  = one_hot_encode_texts(test_texts,  word2idx)
+
+    joblib.dump({'vocab': vocab, 'word2idx': word2idx},
+                os.path.join(MODEL_DIR, 'ohe_vocab.pkl'))
+    print(f"✅ OHE features ready — Train: {X_train.shape}")
+    return X_train, X_val, X_test, word2idx
+
+
+# ── 4.3  Handcrafted Lexical Features ────────────────────────────────────────
+
+def jaccard_similarity(text_a, text_b):
+    """Jaccard similarity between two texts (word overlap)."""
+    a, b = set(text_a.split()), set(text_b.split())
+    if not a | b:
+        return 0.0
+    return len(a & b) / len(a | b)
+
+
+def build_lexical_features(df):
+    """
+    Handcrafted features per (article, question, option) quad.
+    Returns DataFrame with one row per option per question.
+    """
+    rows = []
+    for _, row in df.iterrows():
+        correct = row['answer']
+        for opt in ['A', 'B', 'C', 'D']:
+            opt_text = row[opt]
+            rows.append({
+                'q_len'          : len(row['question'].split()),
+                'opt_len'        : len(opt_text.split()),
+                'art_len'        : len(row['article'].split()),
+                'q_opt_jaccard'  : jaccard_similarity(row['question'], opt_text),
+                'art_opt_jaccard': jaccard_similarity(row['article'], opt_text),
+                'art_q_jaccard'  : jaccard_similarity(row['article'], row['question']),
+                'opt_in_article' : int(opt_text in row['article']),
+                'label'          : 1 if opt == correct else 0,
+            })
+    return pd.DataFrame(rows)
+
+
+# =============================================================================
+# SECTION 5 — SUPERVISED LEARNING MODELS
+# =============================================================================
+
+def train_and_evaluate(name, model, X_train, y_train, X_val, y_val):
+    """Train a model, evaluate on val set, return results dict."""
+    print(f"\n{'='*50}")
+    print(f"  Training: {name}")
+    t0 = time.time()
+    model.fit(X_train, y_train)
+    train_time = time.time() - t0
+
+    y_pred = model.predict(X_val)
+
+    acc  = accuracy_score(y_val, y_pred)
+    f1   = f1_score(y_val, y_pred, average='macro')
+    prec = precision_score(y_val, y_pred, average='macro', zero_division=0)
+    rec  = recall_score(y_val, y_pred, average='macro', zero_division=0)
+
+    print(f"  Accuracy : {acc:.4f}")
+    print(f"  Macro F1 : {f1:.4f}")
+    print(f"  Precision: {prec:.4f}")
+    print(f"  Recall   : {rec:.4f}")
+    print(f"  Time     : {train_time:.1f}s")
+    print(f"{'='*50}")
+
+    return {
+        'name'      : name,
+        'model'     : model,
+        'accuracy'  : acc,
+        'macro_f1'  : f1,
+        'precision' : prec,
+        'recall'    : rec,
+        'train_time': train_time,
+        'y_pred'    : y_pred,
+    }
+
+
+def train_all_supervised(X_train, y_train, X_val, y_val, model_dir):
+    """
+    Train all required supervised models:
+    Logistic Regression, SVM, Naive Bayes, Random Forest
+    """
+    results = []
+
+    # ── Logistic Regression ──────────────────────────────────────────────────
+    lr = LogisticRegression(C=1.0, max_iter=1000, random_state=42,
+                            class_weight='balanced', solver='saga', n_jobs=-1)
+    r = train_and_evaluate('Logistic Regression', lr,
+                           X_train, y_train, X_val, y_val)
+    joblib.dump(lr, os.path.join(model_dir, 'logistic_regression.pkl'))
+    results.append(r)
+
+    # ── Support Vector Machine ───────────────────────────────────────────────
+    svm = LinearSVC(C=1.0, max_iter=3000, random_state=42,
+                    class_weight='balanced')
+    r = train_and_evaluate('Linear SVM', svm,
+                           X_train, y_train, X_val, y_val)
+    joblib.dump(svm, os.path.join(model_dir, 'svm.pkl'))
+    results.append(r)
+
+    # ── Naive Bayes ──────────────────────────────────────────────────────────
+    # ComplementNB works better than MultinomialNB for imbalanced data
+    nb = ComplementNB(alpha=0.1)
+    r = train_and_evaluate('Naive Bayes (Complement)', nb,
+                           X_train, y_train, X_val, y_val)
+    joblib.dump(nb, os.path.join(model_dir, 'naive_bayes.pkl'))
+    results.append(r)
+
+    # ── Random Forest ────────────────────────────────────────────────────────
+    # RF needs dense — use TruncatedSVD to reduce dims first
+    print("\n  [Random Forest] Reducing dimensions with SVD...")
+    svd = TruncatedSVD(n_components=100, random_state=42)
+    X_train_dense = svd.fit_transform(X_train)
+    X_val_dense   = svd.transform(X_val)
+
+    rf = RandomForestClassifier(n_estimators=100, random_state=42,
+                                class_weight='balanced', n_jobs=-1)
+    r = train_and_evaluate('Random Forest', rf,
+                           X_train_dense, y_train, X_val_dense, y_val)
+    joblib.dump(rf,  os.path.join(model_dir, 'random_forest.pkl'))
+    joblib.dump(svd, os.path.join(model_dir, 'svd_for_rf.pkl'))
+    results.append(r)
+
+    return results, svd
+
+
+def print_comparison_table(results):
+    """Print a nicely formatted model comparison table."""
+    print("\n" + "="*70)
+    print("  MODEL COMPARISON TABLE")
+    print("="*70)
+    print(f"{'Model':<30} {'Accuracy':>10} {'Macro F1':>10} {'Precision':>10} {'Recall':>10}")
+    print("-"*70)
+    for r in results:
+        print(f"{r['name']:<30} {r['accuracy']:>10.4f} {r['macro_f1']:>10.4f} "
+              f"{r['precision']:>10.4f} {r['recall']:>10.4f}")
+    print("="*70)
+
+
+def plot_confusion_matrices(results, y_val):
+    """Plot confusion matrices for all models side by side."""
+    n = len(results)
+    fig, axes = plt.subplots(1, n, figsize=(5*n, 4))
+    if n == 1:
+        axes = [axes]
+
+    for ax, r in zip(axes, results):
+        cm   = confusion_matrix(y_val, r['y_pred'])
+        disp = ConfusionMatrixDisplay(cm, display_labels=['Wrong', 'Correct'])
+        disp.plot(ax=ax, cmap='Blues', colorbar=False)
+        ax.set_title(r['name'], fontsize=10)
+
+    plt.suptitle('Confusion Matrices — Model A Supervised', fontsize=13, y=1.02)
+    plt.tight_layout()
+    plt.savefig(os.path.join(MODEL_DIR, 'confusion_matrices.png'),
+                bbox_inches='tight', dpi=150)
+    plt.show()
+    print("✅ Confusion matrices saved")
+
+
+# =============================================================================
+# SECTION 6 — EXACT MATCH EVALUATION
+# =============================================================================
+# Exact Match = among 4 options, does the model rank the correct one highest?
+# This is the real-world evaluation metric for reading comprehension.
+
+def exact_match_evaluation(model, vectorizer, df, n_samples=500):
+    """
+    For each article+question, score all 4 options.
+    Predict the option with the highest probability as the answer.
+    Exact Match = fraction where predicted answer == true answer.
+
+    Works with classifiers that have predict_proba.
+    For LinearSVC (no proba), uses decision_function instead.
+    """
+    print("\nComputing Exact Match on validation set...")
+    has_proba = hasattr(model, 'predict_proba')
+
+    sample_df = df.sample(min(n_samples, len(df)), random_state=42)
+    correct_count = 0
+
+    for _, row in sample_df.iterrows():
+        scores = {}
+        for opt in ['A', 'B', 'C', 'D']:
+            text = build_combined_text(row, opt)
+            vec  = vectorizer.transform([text])
+            if has_proba:
+                scores[opt] = model.predict_proba(vec)[0][1]
+            else:
+                scores[opt] = model.decision_function(vec)[0]
+
+        predicted = max(scores, key=scores.get)
+        if predicted == row['answer']:
+            correct_count += 1
+
+    em = correct_count / len(sample_df)
+    print(f"  Exact Match (EM): {em:.4f}  ({correct_count}/{len(sample_df)})")
+    return em
+
+
+# =============================================================================
+# SECTION 7 — UNSUPERVISED & SEMI-SUPERVISED LEARNING
+# =============================================================================
+
+# ── 7.1  K-Means Clustering ──────────────────────────────────────────────────
+
+def run_kmeans(X_train, n_clusters=4, sample_size=10000):
+    """
+    K-Means Clustering on TF-IDF/OHE features.
+    Groups question-answer pairs by feature similarity.
+    n_clusters=4 maps naturally to A/B/C/D answer patterns.
+    """
+    from sklearn.metrics import silhouette_score
+
+    print("\n" + "="*50)
+    print("  K-MEANS CLUSTERING")
+    print("="*50)
+
+    # Sample for speed
+    idx = np.random.choice(X_train.shape[0],
+                           size=min(sample_size, X_train.shape[0]),
+                           replace=False)
+    X_sample = X_train[idx]
+
+    kmeans = KMeans(n_clusters=n_clusters, random_state=42,
+                    n_init=10, max_iter=300)
+    cluster_labels = kmeans.fit_predict(X_sample)
+
+    # Silhouette score (sample 5000 for speed)
+    sil_idx = np.random.choice(len(cluster_labels),
+                               size=min(5000, len(cluster_labels)),
+                               replace=False)
+    sil = silhouette_score(X_sample[sil_idx], cluster_labels[sil_idx])
+
+    print(f"  Clusters     : {n_clusters}")
+    print(f"  Inertia      : {kmeans.inertia_:.2f}")
+    print(f"  Silhouette   : {sil:.4f}")
+    print(f"  Cluster sizes: {Counter(cluster_labels)}")
+
+    # Visualise with PCA
+    print("  Plotting PCA projection of clusters...")
+    pca = PCA(n_components=2, random_state=42)
+    X_2d = pca.fit_transform(X_sample.toarray()
+                             if hasattr(X_sample, 'toarray')
+                             else X_sample)
+
+    plt.figure(figsize=(8, 6))
+    scatter = plt.scatter(X_2d[:, 0], X_2d[:, 1],
+                          c=cluster_labels, cmap='tab10',
+                          alpha=0.4, s=10)
+    plt.colorbar(scatter, label='Cluster')
+    plt.title(f'K-Means Clustering (k={n_clusters}) — PCA 2D Projection')
+    plt.xlabel('PC1')
+    plt.ylabel('PC2')
+    plt.tight_layout()
+    plt.savefig(os.path.join(UNSUP_DIR, 'kmeans_pca.png'), dpi=150)
+    plt.show()
+
+    joblib.dump(kmeans, os.path.join(UNSUP_DIR, 'kmeans.pkl'))
+    print("✅ K-Means model saved")
+    return kmeans, sil
+
+
+# ── 7.2  Gaussian Mixture Models ─────────────────────────────────────────────
+
+def run_gmm(X_train, n_components=4, sample_size=8000):
+    """
+    Gaussian Mixture Model — probabilistic soft-clustering.
+    Assigns soft membership probabilities to clusters.
+    Useful for identifying question type patterns.
+    """
+    from sklearn.metrics import silhouette_score
+
+    print("\n" + "="*50)
+    print("  GAUSSIAN MIXTURE MODEL (GMM)")
+    print("="*50)
+
+    idx = np.random.choice(X_train.shape[0],
+                           size=min(sample_size, X_train.shape[0]),
+                           replace=False)
+    X_sample = X_train[idx]
+
+    # GMM needs dense + lower dims — use SVD first
+    svd = TruncatedSVD(n_components=50, random_state=42)
+    X_reduced = svd.fit_transform(X_sample)
+
+    gmm = GaussianMixture(n_components=n_components,
+                          covariance_type='full',
+                          random_state=42, max_iter=100)
+    gmm.fit(X_reduced)
+    gmm_labels = gmm.predict(X_reduced)
+
+    sil_idx = np.random.choice(len(gmm_labels),
+                               size=min(3000, len(gmm_labels)),
+                               replace=False)
+    sil = silhouette_score(X_reduced[sil_idx], gmm_labels[sil_idx])
+
+    print(f"  Components   : {n_components}")
+    print(f"  Silhouette   : {sil:.4f}")
+    print(f"  AIC          : {gmm.aic(X_reduced):.2f}")
+    print(f"  BIC          : {gmm.bic(X_reduced):.2f}")
+    print(f"  Cluster sizes: {Counter(gmm_labels)}")
+
+    joblib.dump({'gmm': gmm, 'svd': svd},
+                os.path.join(UNSUP_DIR, 'gmm.pkl'))
+    print("✅ GMM saved")
+    return gmm, sil
+
+
+# ── 7.3  Label Propagation (Semi-Supervised) ─────────────────────────────────
+
+def run_label_propagation(X_train, y_train, X_val, y_val,
+                          labeled_fraction=0.10, sample_size=3000):
+    """
+    Semi-supervised Label Propagation.
+    Uses a SMALL labeled set to propagate labels to nearby unlabeled samples.
+
+    NOTE: LabelPropagation needs a dense matrix — use a small sample!
+    labeled_fraction=0.10 means only 10% of training labels are used.
+    """
+    print("\n" + "="*50)
+    print("  LABEL PROPAGATION (Semi-Supervised)")
+    print("="*50)
+
+    # Take small sample (dense matrix is memory-intensive)
+    idx = np.random.choice(X_train.shape[0],
+                           size=min(sample_size, X_train.shape[0]),
+                           replace=False)
+    X_s = X_train[idx]
+    y_s = y_train[idx]
+
+    # Reduce dims before converting to dense
+    svd = TruncatedSVD(n_components=50, random_state=42)
+    X_dense = svd.fit_transform(X_s)
+
+    # Mask most labels to -1 (unlabeled)
+    y_partial = y_s.copy().astype(int)
+    n_labeled = int(labeled_fraction * len(y_partial))
+    unlabeled_idx = np.random.choice(len(y_partial),
+                                     size=len(y_partial) - n_labeled,
+                                     replace=False)
+    y_partial[unlabeled_idx] = -1
+
+    n_labeled_actual = np.sum(y_partial != -1)
+    print(f"  Total samples : {len(y_partial)}")
+    print(f"  Labeled       : {n_labeled_actual} ({labeled_fraction*100:.0f}%)")
+    print(f"  Unlabeled     : {np.sum(y_partial == -1)}")
+
+    lp = LabelPropagation(kernel='knn', n_neighbors=7, max_iter=1000)
+    lp.fit(X_dense, y_partial)
+
+    # Evaluate on val set
+    val_idx = np.random.choice(X_val.shape[0],
+                               size=min(1000, X_val.shape[0]),
+                               replace=False)
+    X_val_dense = svd.transform(X_val[val_idx])
+    y_val_sub   = y_val[val_idx]
+    y_pred_lp   = lp.predict(X_val_dense)
+
+    acc = accuracy_score(y_val_sub, y_pred_lp)
+    f1  = f1_score(y_val_sub, y_pred_lp, average='macro')
+
+    print(f"\n  Label Propagation Results:")
+    print(f"  Accuracy : {acc:.4f}")
+    print(f"  Macro F1 : {f1:.4f}")
+
+    joblib.dump({'lp': lp, 'svd': svd},
+                os.path.join(UNSUP_DIR, 'label_propagation.pkl'))
+    print("✅ Label Propagation saved")
+    return lp, acc, f1
+
+
+def print_unsupervised_comparison(sup_results, lp_acc, lp_f1,
+                                  km_sil, gmm_sil):
+    """Print comparison table: supervised vs unsupervised/semi-supervised."""
+    print("\n" + "="*65)
+    print("  SUPERVISED vs UNSUPERVISED/SEMI-SUPERVISED COMPARISON")
+    print("="*65)
+    print(f"{'Method':<35} {'Accuracy':>10} {'Macro F1':>10} {'Notes':>10}")
+    print("-"*65)
+    for r in sup_results:
+        print(f"{r['name']:<35} {r['accuracy']:>10.4f} {r['macro_f1']:>10.4f}  Supervised")
+    print(f"{'Label Propagation (10% labels)':<35} {lp_acc:>10.4f} {lp_f1:>10.4f}  Semi-Sup")
+    print(f"{'K-Means (Silhouette)':<35} {'N/A':>10} {km_sil:>10.4f}  Unsupervised")
+    print(f"{'GMM (Silhouette)':<35} {'N/A':>10} {gmm_sil:>10.4f}  Unsupervised")
+    print("="*65)
+
+
+# =============================================================================
+# SECTION 8 — ENSEMBLE STRATEGY
+# =============================================================================
+
+def train_soft_voting_ensemble(X_train, y_train, X_val, y_val, model_dir):
+    """
+    Soft Voting Ensemble: average probabilities from LR + NB.
+    LinearSVC doesn't support predict_proba, so we exclude it here.
+    """
+    print("\n" + "="*50)
+    print("  SOFT VOTING ENSEMBLE")
+    print("="*50)
+
+    lr = LogisticRegression(C=1.0, max_iter=1000, random_state=42,
+                            class_weight='balanced', solver='saga', n_jobs=-1)
+    nb = ComplementNB(alpha=0.1)
+
+    ensemble = VotingClassifier(
+        estimators=[('lr', lr), ('nb', nb)],
+        voting='soft',
+        n_jobs=-1
+    )
+    ensemble.fit(X_train, y_train)
+
+    y_pred = ensemble.predict(X_val)
+    acc = accuracy_score(y_val, y_pred)
+    f1  = f1_score(y_val, y_pred, average='macro')
+
+    print(f"  Ensemble Accuracy : {acc:.4f}")
+    print(f"  Ensemble Macro F1 : {f1:.4f}")
+
+    joblib.dump(ensemble, os.path.join(model_dir, 'soft_voting_ensemble.pkl'))
+    print("✅ Soft Voting Ensemble saved")
+    return ensemble, acc, f1
+
+
+def train_stacking_ensemble(X_train, y_train, X_val, y_val, model_dir):
+    """
+    Stacking: train a Logistic Regression meta-classifier
+    on top of LR + NB base models.
+    """
+    print("\n" + "="*50)
+    print("  STACKING ENSEMBLE")
+    print("="*50)
+
+    base_estimators = [
+        ('lr', LogisticRegression(C=1.0, max_iter=500, random_state=42,
+                                  solver='saga', n_jobs=-1)),
+        ('nb', ComplementNB(alpha=0.1)),
+    ]
+    meta = LogisticRegression(C=1.0, max_iter=500, random_state=42)
+
+    stacking = StackingClassifier(
+        estimators   = base_estimators,
+        final_estimator = meta,
+        cv           = 3,
+        n_jobs       = -1,
+    )
+    stacking.fit(X_train, y_train)
+
+    y_pred = stacking.predict(X_val)
+    acc = accuracy_score(y_val, y_pred)
+    f1  = f1_score(y_val, y_pred, average='macro')
+
+    print(f"  Stacking Accuracy : {acc:.4f}")
+    print(f"  Stacking Macro F1 : {f1:.4f}")
+
+    joblib.dump(stacking, os.path.join(model_dir, 'stacking_ensemble.pkl'))
+    print("✅ Stacking Ensemble saved")
+    return stacking, acc, f1
+
+
+# =============================================================================
+# SECTION 9 — TEMPLATE-BASED QUESTION GENERATION
+# =============================================================================
+
+# Wh-word templates as required by assignment section 4.2.3
+WH_TEMPLATES = {
+    'who'  : ['Who {verb} {rest}?'],
+    'what' : ['What {verb} {rest}?'],
+    'where': ['Where {verb} {rest}?'],
+    'when' : ['When {verb} {rest}?'],
+    'why'  : ['Why {verb} {rest}?'],
+}
+
+STOPWORDS = {
+    'the','a','an','is','are','was','were','be','been','being',
+    'have','has','had','do','does','did','will','would','could',
+    'should','may','might','shall','can','to','of','in','for',
+    'on','with','at','by','from','as','into','through','and',
+    'or','but','not','that','this','which','who','what','where',
+    'when','why','how','it','its','he','she','they','we','you','i'
+}
+
+
+def extract_keywords_ohe(text, word2idx, top_n=5):
+    """
+    Extract top-N keywords from text using One-Hot vocab presence.
+    Words in vocab and NOT stopwords are ranked by length (proxy for specificity).
+    """
+    words   = text.lower().split()
+    keywords = [w for w in words
+                if w in word2idx and w not in STOPWORDS and len(w) > 3]
+    # Rank by length as a simple proxy for informativeness
+    keywords = sorted(set(keywords), key=len, reverse=True)
+    return keywords[:top_n]
+
+
+def score_sentence_for_question(sentence, correct_answer, word2idx):
+    """
+    Score a sentence as a question-generation candidate.
+    Uses keyword overlap between sentence and answer (OHE-based).
+    Returns a float overlap score.
+    """
+    s_kw = set(extract_keywords_ohe(sentence, word2idx))
+    a_kw = set(extract_keywords_ohe(correct_answer, word2idx))
+    if not s_kw | a_kw:
+        return 0.0
+    return len(s_kw & a_kw) / len(s_kw | a_kw)
+
+
+def apply_wh_template(sentence):
+    words = sentence.strip().split()
+    if not words:
+        return f"What happened regarding {sentence[:50]}?"
+
+    # Proper name detection — capitalized word NOT at start of sentence
+    cap_words = [w for w in words[1:]  # skip first word (always capital)
+                 if w[0].isupper() and len(w) > 2
+                 and w.lower() not in STOPWORDS]
+
+    if cap_words:
+        wh = 'who'
+    elif any(w in sentence.lower() for w in ['where', 'place', 'city', 'country', 'state', 'school']):
+        wh = 'where'
+    elif any(w in sentence.lower() for w in ['when', 'year', 'month', 'day', 'time']):
+        wh = 'when'
+    elif any(w in sentence.lower() for w in ['why', 'because', 'reason']):
+        wh = 'why'
+    else:
+        wh = 'what'
+
+    tail = ' '.join(words[:8]).rstrip('.,;')
+    return f"{wh.capitalize()} {tail.lower()}?"
+def generate_questions_from_article(article, correct_answer, word2idx,
+                                    vectorizer=None, n_questions=3):
+    """
+    Generates n questions from article with their answers.
+    Returns list of (question, answer) tuples.
+    """
+    # Split into sentences properly
+    sentences = [s.strip() for s in re.split(r'(?<=[.!?])\s+', article)
+                 if len(s.strip().split()) > 5]  # at least 5 words
+
+    if len(sentences) < 2:
+        # Fallback if article is too short
+        return [("What is the main idea of the passage?", correct_answer)]
+
+    # Score every sentence against correct answer
+    scored = []
+    for s in sentences:
+        # Keyword overlap score (OHE based)
+        ohe_score = score_sentence_for_question(s, correct_answer, word2idx)
+
+        # TF-IDF cosine similarity score (optional boost)
+        tfidf_score = 0.0
+        if vectorizer is not None:
+            try:
+                ans_vec  = vectorizer.transform([correct_answer])
+                sent_vec = vectorizer.transform([s])
+                tfidf_score = cosine_similarity(ans_vec, sent_vec)[0][0]
+            except:
+                pass
+
+        total_score = ohe_score + (tfidf_score * 0.5)
+        scored.append((s, total_score))
+
+    # Sort by score descending
+    scored = sorted(scored, key=lambda x: x[1], reverse=True)
+
+    # Pick top sentences — ensure they are different enough
+    selected = []
+    for sentence, score in scored:
+        if len(selected) >= n_questions:
+            break
+        # Avoid picking very similar sentences
+        too_similar = False
+        for already_picked in selected:
+            overlap = jaccard_similarity(sentence, already_picked[0])
+            if overlap > 0.5:  # too similar, skip
+                too_similar = True
+                break
+        if not too_similar:
+            selected.append((sentence, score))
+
+    # If still not enough sentences, just take top n
+    if len(selected) < n_questions:
+        selected = scored[:n_questions]
+
+    # Generate question + answer pairs
+    qa_pairs = []
+    for i, (sentence, score) in enumerate(selected):
+        question = apply_wh_template(sentence)
+
+        # Answer = extract the key phrase from the sentence
+        # that is most similar to the correct answer
+        words = [w for w in sentence.split()
+                 if w not in STOPWORDS and len(w) > 3]
+        if words:
+            answer = ' '.join(words[:6])  # first 6 content words as answer
+        else:
+            answer = sentence[:80]
+
+        qa_pairs.append((question, answer))
+
+    return qa_pairs
+
+
+
+def evaluate_generation_metrics(generated_q, reference_q,
+                                 generated_a, reference_a):
+    """
+    Evaluate generated question and answer against reference.
+    Returns BLEU, ROUGE-L, METEOR scores.
+    """
+    smoother = SmoothingFunction().method1
+    scorer   = rouge_scorer.RougeScorer(['rougeL'], use_stemmer=True)
+
+    # Tokenize
+    gen_q_tokens = generated_q.lower().split()
+    ref_q_tokens = reference_q.lower().split()
+    gen_a_tokens = generated_a.lower().split()
+    ref_a_tokens = reference_a.lower().split()
+
+    # BLEU
+    bleu_q = sentence_bleu([ref_q_tokens], gen_q_tokens,
+                           smoothing_function=smoother)
+    bleu_a = sentence_bleu([ref_a_tokens], gen_a_tokens,
+                           smoothing_function=smoother)
+
+    # ROUGE-L
+    rouge_q = scorer.score(reference_q, generated_q)['rougeL'].fmeasure
+    rouge_a = scorer.score(reference_a, generated_a)['rougeL'].fmeasure
+
+    # METEOR
+    meteor_q = meteor_score([ref_q_tokens], gen_q_tokens)
+    meteor_a = meteor_score([ref_a_tokens], gen_a_tokens)
+
+    return {
+        'bleu_q'   : bleu_q,
+        'bleu_a'   : bleu_a,
+        'rouge_q'  : rouge_q,
+        'rouge_a'  : rouge_a,
+        'meteor_q' : meteor_q,
+        'meteor_a' : meteor_a,
+    }
+
+def demo_question_generation(val_df, word2idx, vectorizer, n_articles=3):
+    print("\n" + "="*60)
+    print("  QUESTION GENERATION DEMO + EVALUATION")
+    print("="*60)
+
+    samples = val_df.sample(n_articles, random_state=42)
+
+    all_bleu_q, all_rouge_q, all_meteor_q = [], [], []
+    all_bleu_a, all_rouge_a, all_meteor_a = [], [], []
+
+    for i, (_, row) in enumerate(samples.iterrows(), 1):
+        correct_opt  = row['answer']
+        correct_text = str(row[correct_opt])
+        raw_article  = str(row['article'])
+
+        # Reference question from dataset
+        reference_question = str(row['question'])
+
+        print(f"\n{'─'*60}")
+        print(f"  ARTICLE {i} SNIPPET:")
+        print(f"  {raw_article[:200]}...")
+        print(f"\n  REFERENCE QUESTION : {reference_question}")
+        print(f"  TRUE ANSWER        : {correct_text}")
+        print(f"\n  GENERATED QUESTIONS & ANSWERS:")
+
+        qa_pairs = generate_questions_from_article(
+            raw_article, correct_text, word2idx,
+            vectorizer=vectorizer, n_questions=3
+        )
+
+        for j, (q, a) in enumerate(qa_pairs, 1):
+            print(f"\n  Q{j}: {q}")
+            print(f"  A{j}: {a}")
+
+            # Evaluate against reference
+            metrics = evaluate_generation_metrics(
+                q, reference_question,
+                a, correct_text
+            )
+            print(f"       BLEU  : Q={metrics['bleu_q']:.4f}  A={metrics['bleu_a']:.4f}")
+            print(f"       ROUGE : Q={metrics['rouge_q']:.4f}  A={metrics['rouge_a']:.4f}")
+            print(f"       METEOR: Q={metrics['meteor_q']:.4f}  A={metrics['meteor_a']:.4f}")
+
+            all_bleu_q.append(metrics['bleu_q'])
+            all_rouge_q.append(metrics['rouge_q'])
+            all_meteor_q.append(metrics['meteor_q'])
+            all_bleu_a.append(metrics['bleu_a'])
+            all_rouge_a.append(metrics['rouge_a'])
+            all_meteor_a.append(metrics['meteor_a'])
+
+    # Print average scores
+    print("\n" + "="*60)
+    print("  AVERAGE GENERATION METRICS")
+    print("="*60)
+    print(f"  Question BLEU  : {np.mean(all_bleu_q):.4f}")
+    print(f"  Question ROUGE : {np.mean(all_rouge_q):.4f}")
+    print(f"  Question METEOR: {np.mean(all_meteor_q):.4f}")
+    print(f"  Answer BLEU    : {np.mean(all_bleu_a):.4f}")
+    print(f"  Answer ROUGE   : {np.mean(all_rouge_a):.4f}")
+    print(f"  Answer METEOR  : {np.mean(all_meteor_a):.4f}")
+    print("="*60)
+
+# =============================================================================
+# SECTION 10 — INFERENCE API
+# =============================================================================
+
+class ModelAInference:
+    """
+    Clean inference interface for Model A.
+    Loads all saved models and provides:
+      - verify_answer()      → given article+question+option, is it correct?
+      - predict_best_answer() → given article+question+4 options, which is best?
+      - generate_questions()  → given article+answer, generate questions
+    """
+
+    def __init__(self, model_dir):
+        self.model_dir = model_dir
+        self._load_models()
+
+    def _load_models(self):
+        self.vectorizer = joblib.load(
+            os.path.join(self.model_dir, 'tfidf_vectorizer.pkl'))
+        self.lr  = joblib.load(
+            os.path.join(self.model_dir, 'logistic_regression.pkl'))
+
+        ohe_data = joblib.load(
+            os.path.join(self.model_dir, 'ohe_vocab.pkl'))
+        self.word2idx = ohe_data['word2idx']
+
+        # Try loading ensemble — fall back to LR
+        try:
+            self.ensemble = joblib.load(
+                os.path.join(self.model_dir, 'soft_voting_ensemble.pkl'))
+            self.primary_model = self.ensemble
+        except FileNotFoundError:
+            self.primary_model = self.lr
+
+        print("✅ Model A loaded successfully")
+
+    def _vectorize(self, text):
+        return self.vectorizer.transform([clean_text(text)])
+
+    def verify_answer(self, article, question, option_text):
+        """
+        Returns probability that option_text is the correct answer.
+        Used by Streamlit UI 'Check' button.
+        """
+        combined = (clean_text(article) + ' ' + clean_text(article) + ' ' +
+                    clean_text(question) + ' ' + clean_text(option_text))
+        vec = self.vectorizer.transform([combined])
+        if hasattr(self.primary_model, 'predict_proba'):
+            prob = self.primary_model.predict_proba(vec)[0][1]
+        else:
+            score = self.primary_model.decision_function(vec)[0]
+            prob  = 1 / (1 + np.exp(-score))     # sigmoid
+        return float(prob)
+
+    def predict_best_answer(self, article, question, options):
+        """
+        options: dict {'A': text, 'B': text, 'C': text, 'D': text}
+        Returns predicted label and confidence scores dict.
+        """
+        scores = {}
+        for label, text in options.items():
+            scores[label] = self.verify_answer(article, question, text)
+        best = max(scores, key=scores.get)
+        return best, scores
+
+    def generate_questions(self, article, correct_answer, n=3):
+        """Generate n questions from the article using template approach."""
+        return generate_questions_from_article(
+            clean_text(article),
+            clean_text(correct_answer),
+            self.word2idx,
+            vectorizer=self.vectorizer,
+            n_questions=n
+        )
+
+
+# =============================================================================
+# SECTION 11 — MAIN PIPELINE (run this end-to-end)
+# =============================================================================
+
+def run_model_a_pipeline():
+    """
+    Full end-to-end pipeline for Model A.
+    Call this function to train everything.
+    """
+
+    print("\n" + "█"*60)
+    print("  MODEL A — FULL PIPELINE")
+    print("█"*60 + "\n")
+
+    # ── Step 1: Load Data ─────────────────────────────────────────────────────
+    print("STEP 1: Loading RACE dataset...")
+    train_df, val_df, test_df = load_race_data(DATA_DIR, sample=DEV_SAMPLE)
+    # At the top of run_model_a_pipeline, save original before cleaning
+    original_val_df = val_df.copy()  # add this line right after loading data
+
+
+    # ── Step 2: Clean Text ────────────────────────────────────────────────────
+    print("\nSTEP 2: Cleaning text...")
+    train_df = clean_dataframe(train_df)
+    val_df   = clean_dataframe(val_df)
+    test_df  = clean_dataframe(test_df)
+    print("✅ Text cleaned")
+
+    # ── Step 3: Expand to binary classification format ────────────────────────
+    print("\nSTEP 3: Expanding to binary format (4 rows per question)...")
+    train_texts, y_train, _ = expand_to_binary(train_df)
+    val_texts,   y_val,   _ = expand_to_binary(val_df)
+    test_texts,  y_test,  _ = expand_to_binary(test_df)
+
+    print(f"  Train rows: {len(train_texts)}  |  y_train mean: {y_train.mean():.3f} (should be ~0.25)")
+    print(f"  Val rows  : {len(val_texts)}")
+
+    # ── Step 4: TF-IDF Features ───────────────────────────────────────────────
+    print("\nSTEP 4: Building TF-IDF features...")
+    X_train_tfidf, X_val_tfidf, X_test_tfidf, vectorizer = build_tfidf_features(
+        train_texts, val_texts, test_texts, max_features=10000
+    )
+
+    # ── Step 5: One-Hot Encoding Features (PRIMARY) ───────────────────────────
+    print("\nSTEP 5: Building One-Hot Encoding features (PRIMARY)...")
+    X_train_ohe, X_val_ohe, X_test_ohe, word2idx = build_ohe_features(
+        train_texts, val_texts, test_texts, max_vocab=5000
+    )
+
+    # ── Step 6: Train Supervised Models ───────────────────────────────────────
+    print("\nSTEP 6: Training Supervised Models on TF-IDF features...")
+    sup_results, svd_rf = train_all_supervised(
+        X_train_tfidf, y_train,
+        X_val_tfidf,   y_val,
+        MODEL_DIR
+    )
+    print_comparison_table(sup_results)
+    plot_confusion_matrices(sup_results, y_val)
+
+    # ── Step 7: Exact Match Evaluation ────────────────────────────────────────
+    print("\nSTEP 7: Exact Match Evaluation...")
+    best_sup = max(sup_results, key=lambda r: r['macro_f1'])
+    if hasattr(best_sup['model'], 'predict_proba'):
+        em = exact_match_evaluation(
+            best_sup['model'], vectorizer, val_df, n_samples=300
+        )
+    else:
+        print("  (Best model is LinearSVC — using LR for EM eval)")
+        lr_result = next(r for r in sup_results if 'Logistic' in r['name'])
+        em = exact_match_evaluation(
+            lr_result['model'], vectorizer, val_df, n_samples=300
+        )
+
+    # ── Step 8: Unsupervised / Semi-Supervised ────────────────────────────────
+    print("\nSTEP 8: Unsupervised & Semi-Supervised Learning...")
+    kmeans, km_sil = run_kmeans(X_train_tfidf, n_clusters=4, sample_size=10000)
+    gmm,    gm_sil = run_gmm(X_train_tfidf, n_components=4, sample_size=8000)
+    lp, lp_acc, lp_f1 = run_label_propagation(
+        X_train_tfidf, y_train,
+        X_val_tfidf,   y_val,
+        labeled_fraction=0.10,
+        sample_size=3000
+    )
+    print_unsupervised_comparison(sup_results, lp_acc, lp_f1, km_sil, gm_sil)
+
+    # ── Step 9: Ensemble ──────────────────────────────────────────────────────
+    print("\nSTEP 9: Ensemble Methods...")
+    ensemble_sv, sv_acc, sv_f1 = train_soft_voting_ensemble(
+        X_train_tfidf, y_train, X_val_tfidf, y_val, MODEL_DIR
+    )
+    ensemble_st, st_acc, st_f1 = train_stacking_ensemble(
+        X_train_tfidf, y_train, X_val_tfidf, y_val, MODEL_DIR
+    )
+
+    # ── Step 10: Question Generation Demo ─────────────────────────────────────
+   # ── Step 10: Question Generation Demo ────────────────────────────────────
+    print("\nSTEP 10: Template-Based Question Generation Demo...")
+    demo_question_generation(original_val_df, word2idx, vectorizer, n_articles=3)
+
+
+
+
+
+    # ── Step 11: Final Summary ─────────────────────────────────────────────────
+    print("\n" + "█"*60)
+    print("  MODEL A — FINAL RESULTS SUMMARY")
+    print("█"*60)
+    print_comparison_table(sup_results)
+    print(f"\n  Exact Match (best model) : {em:.4f}")
+    print(f"  Soft Voting Ensemble F1  : {sv_f1:.4f}")
+    print(f"  Stacking Ensemble F1     : {st_f1:.4f}")
+    print(f"  K-Means Silhouette       : {km_sil:.4f}")
+    print(f"  GMM Silhouette           : {gm_sil:.4f}")
+    print(f"  Label Propagation F1     : {lp_f1:.4f}")
+    print("\n✅ All Model A components complete. Models saved to:", MODEL_DIR)
+    print("█"*60 + "\n")
+
+    return {
+        'vectorizer'  : vectorizer,
+        'word2idx'    : word2idx,
+        'sup_results' : sup_results,
+        'ensemble_sv' : ensemble_sv,
+        'exact_match' : em,
+        'lp_f1'       : lp_f1,
+        'km_sil'      : km_sil,
+    }
+
+
+# =============================================================================
+# ENTRY POINT
+# =============================================================================
+
+if __name__ == '__main__':
+    results = run_model_a_pipeline()

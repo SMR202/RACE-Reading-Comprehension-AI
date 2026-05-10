@@ -1,0 +1,328 @@
+{
+  "split": "test",
+  "samples": 200,
+  "model_a_answer_verification_secondary": {
+    "available": 1.0,
+    "binary_accuracy": 0.48875,
+    "binary_macro_f1": 0.45852826260717316,
+    "exact_match": 0.3
+  },
+  "model_a_generation": {
+    "available": 1.0,
+    "question_top1_bleu": 0.02574249928781058,
+    "question_top1_rouge_l": 0.11907574200812522,
+    "question_top1_meteor": 0.12886089926783978,
+    "answer_top1_bleu": 0.03041557483078799,
+    "answer_top1_rouge_l": 0.16594918884005572,
+    "answer_top1_meteor": 0.1772829572237259,
+    "question_best_of_3_bleu": 0.03832000396307666,
+    "question_best_of_3_rouge_l": 0.1915899808987586,
+    "question_best_of_3_meteor": 0.20391072536445917,
+    "answer_best_of_3_bleu": 0.04016614012673887,
+    "answer_best_of_3_rouge_l": 0.1989337455200458,
+    "answer_best_of_3_meteor": 0.20366499418190062,
+    "examples": [
+      {
+        "id": "middle4346.txt",
+        "reference_question": "Which of the following is true?",
+        "reference_answer": "Supercomputer can be used by food companies.",
+        "generated": [
+          {
+            "question": "What oil companies use them to find oil and?",
+            "answer": "companies them find"
+          },
+          {
+            "question": "What food companies even use supercomputers to make sure?",
+            "answer": "food companies even supercomputers make sure"
+          },
+          {
+            "question": "What did you hear of the supercomputer??",
+            "answer": "hear supercomputer"
+          }
+        ]
+      },
+      {
+        "id": "high10274.txt",
+        "reference_question": "The train rider read newspaper   _  .",
+        "reference_answer": "to kill time",
+        "generated": [
+          {
+            "question": "When \"keep your eyes on the ball.\" that is?",
+            "answer": "keep eyes ball good advice playing"
+          },
+          {
+            "question": "Who \"keep your mind on what's important,\" is the?",
+            "answer": "keep mind important"
+          },
+          {
+            "question": "What they think too much about the details?",
+            "answer": "think much about details"
+          }
+        ]
+      },
+      {
+        "id": "middle154.txt",
+        "reference_question": "How long should you wait before eating the rice in total?",
+        "reference_answer": "Thirty-five minutes.",
+        "generated": [
+          {
+            "question": "What let the rice cook for about 30 minutes?",
+            "answer": "rice cook about minutes"
+          },
+          {
+            "question": "When you'll hear a beeping sound when it's finished?",
+            "answer": "hear beeping sound finished wait about"
+          },
+          {
+            "question": "What first, open the lid (-) and put water?",
+            "answer": "first open water salt rice"
+          }
+        ]
+      },
+      {
+        "id": "middle6752.txt",
+        "reference_question": "What's the best title for the passage?",
+        "reference_answer": "The wonder of water.",
+        "generated": [
+          {
+            "question": "When on this day, i witnessed a wonder?",
+            "answer": "witnessed wonder"
+          },
+          {
+            "question": "What the week before, he tried giving water to?",
+            "answer": "week before tried giving water horses"
+          },
+          {
+            "question": "What i joined him with a small pot of?",
+            "answer": "joined small water kitchen"
+          }
+        ]
+      },
+      {
+        "id": "middle5832.txt",
+        "reference_question": ".Linda's room is  _  .",
+        "reference_answer": "nice and clean",
+        "generated": [
+          {
+            "question": "What i can see a brown bed?",
+            "answer": "brown"
+          },
+          {
+            "question": "What a photo of a boy is on the?",
+            "answer": "photo wall"
+          },
+          {
+            "question": "Where yes, it's in the room, on the left?",
+            "answer": "room left"
+          }
+        ]
+      }
+    ],
+    "top1_mean_bleu": 0.028079037059299285,
+    "top1_mean_rouge_l": 0.14251246542409046,
+    "top1_mean_meteor": 0.15307192824578283
+  },
+  "model_b_distractor_secondary": {
+    "accuracy_no_answer_leak": 1.0,
+    "precision_token_overlap": 0.07333333333333333,
+    "recall_token_overlap": 0.07333333333333333,
+    "f1_token_overlap": 0.07333333333333333,
+    "pairwise_diversity": 0.9167517289513033
+  },
+  "model_b_distractor_generation": {
+    "bleu": 0.061498080955877735,
+    "rouge_l": 0.17036553617857295,
+    "meteor": 0.17842149887900335,
+    "no_answer_leak": 1.0,
+    "examples": [
+      {
+        "id": "middle4346.txt",
+        "question": "Which of the following is true?",
+        "correct_answer": "Supercomputer can be used by food companies.",
+        "reference_distractors": [
+          "A personal computer needs 300 years to finish the work that a supercomputer does in a day.",
+          "Japan now leads the world in the area of supercomputers.",
+          "Scientists needn't use software to turn small companies into one supercomputer."
+        ],
+        "generated_distractors": [
+          "Scientists first need to make some software",
+          "You needn't know enough knowledge about computers",
+          "You need to know how to play computer games"
+        ]
+      },
+      {
+        "id": "high10274.txt",
+        "question": "The train rider read newspaper   _  .",
+        "correct_answer": "to kill time",
+        "reference_distractors": [
+          "to take in information",
+          "to enjoy pictures",
+          "to save time"
+        ],
+        "generated_distractors": [
+          "She was easy to get angry",
+          "What to read first",
+          "She couldn't finish her work on time"
+        ]
+      },
+      {
+        "id": "middle154.txt",
+        "question": "How long should you wait before eating the rice in total?",
+        "correct_answer": "Thirty-five minutes.",
+        "reference_distractors": [
+          "Five minutes.",
+          "Ten minutes.",
+          "Thirty minutes."
+        ],
+        "generated_distractors": [
+          "The water will come out.",
+          "You will still have to wait for ten minutes",
+          "Ten minutes."
+        ]
+      },
+      {
+        "id": "middle6752.txt",
+        "question": "What's the best title for the passage?",
+        "correct_answer": "The wonder of water.",
+        "reference_distractors": [
+          "The wasted water",
+          "The crying mother and son",
+          "The dying deer"
+        ],
+        "generated_distractors": [
+          "The crying mother and son",
+          "By using an empty bottle",
+          "The wasted water"
+        ]
+      },
+      {
+        "id": "middle5832.txt",
+        "question": ".Linda's room is  _  .",
+        "correct_answer": "nice and clean",
+        "reference_distractors": [
+          "not nice",
+          "not clean",
+          "not clean or   nice"
+        ],
+        "generated_distractors": [
+          "A photo of a girl",
+          "Pens and lamp",
+          "Two pictures"
+        ]
+      },
+      {
+        "id": "high19378.txt",
+        "question": "Why do you think the tomato must be lattened in the hand first?",
+        "correct_answer": "To avoid hurting people.",
+        "reference_distractors": [
+          "To make it easy to throw.",
+          "To make it tastier.",
+          "To give it to elderly grandmothers."
+        ],
+        "generated_distractors": [
+          "Likes it hot",
+          "Someone can win with special training.",
+          "His mother got dinner ready."
+        ]
+      },
+      {
+        "id": "high21243.txt",
+        "question": "You should give your dog toys in order to   _  .",
+        "correct_answer": "make it happy and active",
+        "reference_distractors": [
+          "finish your work on time",
+          "stop it from barking",
+          "keep the shoes and table clothes clean"
+        ],
+        "generated_distractors": [
+          "Please it by playing table tennis",
+          "Remember toys are important to your dog",
+          "Take good care of it every day"
+        ]
+      },
+      {
+        "id": "high14770.txt",
+        "question": "According to the passage, the ancestors of the Potter family most probably   _  .",
+        "correct_answer": "made kitchen tools or contains",
+        "reference_distractors": [
+          "made things with metals",
+          "built houses and furniture",
+          "owned or drove a cart"
+        ],
+        "generated_distractors": [
+          "Owned or drove a cart",
+          "Made things with metals",
+          "She traveled around the world"
+        ]
+      }
+    ]
+  },
+  "model_b_hints_secondary": {
+    "precision_at_3": 0.056666666666666664
+  },
+  "model_b_hint_generation": {
+    "near_explicit_bleu": 0.12368180001824051,
+    "near_explicit_rouge_l": 0.21449336539210237,
+    "near_explicit_meteor": 0.2808022651427744,
+    "best_of_3_bleu": 0.29270765629991546,
+    "best_of_3_rouge_l": 0.39711659067285543,
+    "best_of_3_meteor": 0.4561953087051347,
+    "examples": [
+      {
+        "id": "middle4346.txt",
+        "question": "Which of the following is true?",
+        "correct_answer": "Supercomputer can be used by food companies.",
+        "gold_hint_sentence": "Did you hear of the supercomputer?",
+        "generated_hints": [
+          "That means it will take a personal computer 600 years to finish the work that a supercomputer does in a day!",
+          "Recently, China's Tianhe-1   was ranked as the world's fastest supercomputer, according to a new list of world's TOP 500 supercomputers.",
+          "But experts say it will take years before China's total computing power can catch up with that of the US."
+        ]
+      },
+      {
+        "id": "high10274.txt",
+        "question": "The train rider read newspaper   _  .",
+        "correct_answer": "to kill time",
+        "gold_hint_sentence": "\"Keep your eyes on the ball.\" That is good advice when you are on the playing field, and good advice for everyday life.",
+        "generated_hints": [
+          "So I turned to the man and said,\" You know, you really read very slowly.\"\n\"What do you mean?\" he asked.",
+          "You know,\" I went on \"If you learned to read faster, you could get more reading done.\" He remained silent for a minute or two.",
+          "Now if you knew the page he was reading, you'd know that there weren't many words on the page to read anyway."
+        ]
+      },
+      {
+        "id": "middle154.txt",
+        "question": "How long should you wait before eating the rice in total?",
+        "correct_answer": "Thirty-five minutes.",
+        "gold_hint_sentence": "You'll hear a beeping sound when it's finished, but you should wait about five minutes before eating.",
+        "generated_hints": [
+          "Next, press   the button   for \"white\" or \"brown\", and then press the \"start\" button.",
+          "First, open the lid  (-) and put water, salt, and rice in the pot.",
+          "You'll hear a beeping sound when it's finished, but you should wait about five minutes before eating."
+        ]
+      },
+      {
+        "id": "middle6752.txt",
+        "question": "What's the best title for the passage?",
+        "correct_answer": "The wonder of water.",
+        "gold_hint_sentence": "On this day, I witnessed  a wonder.",
+        "generated_hints": [
+          "Billy cupped both hands in front of him as he walked, careful not to drop the water he carried.",
+          "I was making lunch when I saw my 6-year-old son, Billy, walking very slowly toward the woods.",
+          "It was dying of thirst, and it lifted its head with great effort to drink the water in my boy's hands."
+        ]
+      },
+      {
+        "id": "middle5832.txt",
+        "question": ".Linda's room is  _  .",
+        "correct_answer": "nice and clean",
+        "gold_hint_sentence": "It's very clean .",
+        "generated_hints": [
+          "Is she in the room?",
+          "Yes, it's in the room, on the left .",
+          "This is Linda's room."
+        ]
+      }
+    ]
+  }
+}

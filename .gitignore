@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+test-results/
+playwright-report/
+node_modules/
+.venv/
+venv/
+.env
+*.log
+session_log_*.csv
+
+# Keep source CSVs and trained sklearn artifacts for local submission unless
+# the instructor asks for a lightweight GitHub-only repo.
